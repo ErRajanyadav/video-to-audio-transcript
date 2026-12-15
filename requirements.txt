@@ -1,0 +1,4 @@
+flask>=3.0
+gunicorn>=22.0
+faster-whisper>=1.0
+numpy
