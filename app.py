@@ -29,7 +29,7 @@ for d in (UPLOADS, OUTPUTS):
 
 CHUNK_SECONDS = int(os.environ.get("CHUNK_SECONDS", "600"))  # 10-minute chunks
 MODELS = ("tiny", "base")
-LANGUAGES = {"auto": None, "hi": "hi", "en": "en"}
+LANGUAGES = {"auto": None, "hi": "hi", "en": "en", "gu": "gu", "mr": "mr", "pa": "pa", "bn": "bn", "ta": "ta", "te": "te", "kn": "kn", "ml": "ml", "ur": "ur", "or": "or", "as": "as", "ne": "ne", "si": "si", "sa": "sa", "es": "es", "fr": "fr", "de": "de", "pt": "pt", "it": "it", "ar": "ar", "ru": "ru", "ja": "ja", "ko": "ko", "zh": "zh", "id": "id", "tr": "tr", "nl": "nl", "pl": "pl", "vi": "vi", "th": "th", "fa": "fa", "ps": "ps"}  # Whisper language codes; auto = detect
 MP3_BITRATES = (320, 192, 128, 64)
 
 app = Flask(__name__)
@@ -95,6 +95,95 @@ def set_job(job_id, **kw):
     with jobs_lock:
         if job_id in jobs:
             jobs[job_id].update(kw)
+
+
+
+FONT_DIRS = ("/usr/share/fonts/truetype/noto", "/usr/share/fonts/truetype/dejavu",
+             "/usr/share/fonts", "C:/Windows/Fonts")
+
+
+def _find_font(names):
+    for d in FONT_DIRS:
+        for n in names:
+            p = Path(d) / n
+            if p.exists():
+                return str(p)
+    return None
+
+
+def _ts(sec):
+    return srt_time(sec).replace(",", ".")[:8] if sec >= 3600 else srt_time(sec)[3:8]
+
+
+def make_transcript_pdf(path, filename, language, segments):
+    """Transcript PDF with embedded Unicode font (Hindi/Devanagari safe)."""
+    from fpdf import FPDF
+    pdf = FPDF()
+    pdf.set_auto_page_break(auto=True, margin=18)
+    pdf.add_page()
+    main_font = _find_font(["NotoSans-Regular.ttf", "DejaVuSans.ttf", "arial.ttf"])
+    bold_font = _find_font(["NotoSans-Bold.ttf", "DejaVuSans-Bold.ttf", "arialbd.ttf"])
+    deva_font = _find_font(["NotoSansDevanagari-Regular.ttf"])
+    deva_bold = _find_font(["NotoSansDevanagari-Bold.ttf"])
+    family = "helvetica"
+    if main_font:
+        pdf.add_font("NotoSans", "", main_font)
+        if bold_font:
+            pdf.add_font("NotoSans", "B", bold_font)
+        family = "NotoSans"
+        fallbacks = []
+        if deva_font:
+            pdf.add_font("NotoDeva", "", deva_font)
+            if deva_bold:
+                pdf.add_font("NotoDeva", "B", deva_bold)
+            fallbacks.append("NotoDeva")
+        if fallbacks:
+            try:
+                pdf.set_fallback_fonts(fallbacks)
+            except Exception:
+                pass
+        try:
+            pdf.set_text_shaping(True)  # correct Devanagari matra shaping
+        except Exception:
+            pass
+    pdf.set_font(family, "B" if bold_font else "", 18)
+    pdf.multi_cell(0, 9, "Transcript", new_x="LMARGIN", new_y="NEXT")
+    pdf.set_font(family, "", 11)
+    pdf.multi_cell(0, 6, f"File: {filename}", new_x="LMARGIN", new_y="NEXT")
+    if language:
+        pdf.multi_cell(0, 6, f"Detected language: {language}", new_x="LMARGIN", new_y="NEXT")
+    pdf.ln(4)
+    pdf.set_font(family, "", 12)
+    if segments:
+        for start, end, text in segments:
+            pdf.multi_cell(0, 7, f"[{_ts(start)} - {_ts(end)}]  {text}", new_x="LMARGIN", new_y="NEXT")
+            pdf.ln(1.5)
+    else:
+        pdf.multi_cell(0, 7, "No speech was detected in this file.", new_x="LMARGIN", new_y="NEXT")
+    pdf.output(str(path))
+
+
+def make_transcript_docx(path, filename, language, segments):
+    """Transcript DOCX (opens in Word / Google Docs) with timestamps."""
+    from docx import Document
+    from docx.shared import Pt
+    doc = Document()
+    style = doc.styles["Normal"]
+    style.font.name = "Noto Sans"
+    style.font.size = Pt(12)
+    doc.add_heading("Transcript", level=1)
+    doc.add_paragraph(f"File: {filename}")
+    if language:
+        doc.add_paragraph(f"Detected language: {language}")
+    if segments:
+        for start, end, text in segments:
+            p = doc.add_paragraph()
+            run = p.add_run(f"[{_ts(start)} - {_ts(end)}]  ")
+            run.bold = True
+            p.add_run(text)
+    else:
+        doc.add_paragraph("No speech was detected in this file.")
+    doc.save(str(path))
 
 
 def process_job(job_id):
@@ -164,6 +253,12 @@ def process_job(job_id):
                 f.write(f"{n}\n{srt_time(a)} --> {srt_time(b)}\n{t}\n\n")
         outputs["txt"] = txt.name
         outputs["srt"] = srt.name
+        pdf = outdir / f"{stem}-transcript.pdf"
+        make_transcript_pdf(pdf, job["filename"], detected, segments_all)
+        outputs["pdf"] = pdf.name
+        docx = outdir / f"{stem}-transcript.docx"
+        make_transcript_docx(docx, job["filename"], detected, segments_all)
+        outputs["docx"] = docx.name
 
         # clean intermediates, keep only downloadable outputs + original
         mono.unlink(missing_ok=True)
@@ -320,23 +415,42 @@ pre{background:#f6f8fc;border-radius:10px;padding:12px;white-space:pre-wrap;font
 .err{color:#b91c1c;font-weight:600}
 .note{color:#5b6b82;font-size:13px;margin-top:18px;line-height:1.5}
 @media(max-width:560px){h1{font-size:24px}.card{padding:16px}}
+
+.formats{margin-top:18px;border-top:1px solid #dde9e3;padding-top:16px;display:grid;gap:10px}
+.fmt-group{display:grid;grid-template-columns:118px 1fr;gap:10px;font-size:13.5px;line-height:1.6}
+.fmt-group b{color:#0c3f3a}
+.fmt-group span{color:#3d5a55;word-break:break-word}
+.fmt-note{margin:2px 0 0;color:#46645e;font-size:13.5px;line-height:1.6}
+@media(max-width:560px){.fmt-group{grid-template-columns:1fr;gap:2px}}
+
+.flowsteps{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:14px 0 4px}
+.fstep{font-size:13px;font-weight:800;padding:7px 13px;border-radius:999px;background:#eef3f0;color:#7d968e;border:1.5px solid #d8e4de}
+.fstep.active{background:#fdf3dd;color:#7a5200;border-color:#ecd9a8}
+.fstep.done{background:#0c3f3a;color:#fff;border-color:#0c3f3a}
+.farrow{color:#9db8ae;font-weight:800}
+.audionote{margin-top:10px;background:#e7f3ec;border:1px solid #bcdcc8;color:#14532d;border-radius:10px;padding:10px 13px;font-size:13.5px;font-weight:600}
 </style></head><body>
 <header>Video<span>ToText</span></header>
 <main>
 <h1>Video to Audio + Transcript</h1>
-<p class="sub">Upload any video file. Get MP3 / WAV audio and a TXT + SRT transcript. Free and unlimited, no ads, no sign-up.</p>
+<p class="sub">Upload any video or audio file, in any format. Get MP3 / WAV audio and a transcript in TXT, PDF, DOCX (DOC) and SRT. Free and unlimited, no ads, no sign-up.</p>
 <div class="card">
-  <div id="drop"><b>Tap to choose video files</b><div class="hint">or drag and drop here. Multiple files welcome, they join the queue. Long videos are transcribed in chunks.</div></div>
-  <input type="file" id="files" multiple accept="video/*,audio/*,.mkv,.mov,.webm,.m4a,.mp3,.wav" hidden>
+  <div id="drop"><b>Tap to browse video or audio files</b><div class="hint">or drag and drop here. Every common video and audio format is welcome. Multiple files join one queue in this dashboard. Long videos are transcribed in chunks.</div></div>
+  <input type="file" id="files" multiple accept="video/*,audio/*,.mp4,.mov,.mkv,.avi,.webm,.flv,.wmv,.3gp,.3g2,.ts,.m2ts,.mts,.mpg,.mpeg,.m4v,.ogv,.rm,.rmvb,.asf,.vob,.f4v,.mp3,.wav,.m4a,.aac,.ogg,.oga,.opus,.flac,.wma,.amr,.aiff,.aif,.caf,.mp2,.ac3,.dts,.mka,.weba" hidden>
   <div id="picked" class="hint"></div>
   <div class="row">
     <label>Language
-      <select id="language"><option value="auto">Auto detect</option><option value="hi">Hindi</option><option value="en">English</option></select></label>
+      <select id="language"><option value="auto" selected>Auto detect (recommended)</option><optgroup label="Indian languages"><option value="hi">Hindi</option><option value="en">English</option><option value="gu">Gujarati</option><option value="mr">Marathi</option><option value="pa">Punjabi</option><option value="bn">Bengali</option><option value="ta">Tamil</option><option value="te">Telugu</option><option value="kn">Kannada</option><option value="ml">Malayalam</option><option value="ur">Urdu</option><option value="or">Odia</option><option value="as">Assamese</option><option value="ne">Nepali</option><option value="si">Sinhala</option><option value="sa">Sanskrit</option></optgroup><optgroup label="International languages"><option value="es">Spanish</option><option value="fr">French</option><option value="de">German</option><option value="pt">Portuguese</option><option value="it">Italian</option><option value="ar">Arabic</option><option value="ru">Russian</option><option value="ja">Japanese</option><option value="ko">Korean</option><option value="zh">Chinese</option><option value="id">Indonesian</option><option value="tr">Turkish</option><option value="nl">Dutch</option><option value="pl">Polish</option><option value="vi">Vietnamese</option><option value="th">Thai</option><option value="fa">Persian</option><option value="ps">Pashto</option></optgroup></select></label>
     <label>Accuracy
       <select id="model"><option value="tiny">Fast (tiny)</option><option value="base">Better (base, slower)</option></select></label>
   </div>
   <button id="go" disabled>Convert + Transcribe</button>
-  <div class="trust"><span>Free</span><span>Unlimited files</span><span>No ads</span><span>Hindi + English</span><span>TXT + SRT</span></div>
+  <div class="trust"><span>Free</span><span>Unlimited files</span><span>No ads</span><span>34 languages, auto detect</span><span>TXT + PDF + DOCX + SRT</span></div>
+  <div class="formats">
+    <div class="fmt-group"><b>Video formats</b><span>MP4, MOV, MKV, AVI, WEBM, FLV, WMV, 3GP, 3G2, TS, M2TS, MTS, MPG, MPEG, M4V, OGV, RM, RMVB, ASF, VOB, F4V</span></div>
+    <div class="fmt-group"><b>Audio formats</b><span>MP3, WAV, M4A, AAC, OGG, OGA, OPUS, FLAC, WMA, AMR, AIFF, AIF, CAF, MP2, AC3, DTS, MKA, WEBA</span></div>
+    <p class="fmt-note">Any other video or audio format also works if the file has sound. Audio file upload karne par seedha transcript banega: TXT, PDF, DOCX aur SRT. Language Auto detect par rakhein ya apni language chunein. Accuracy audio ki clarity aur language par depend karti hai: tiny model kuch languages me kamzor hai, base model better hai lekin slow hai. Add many files together, they wait in one queue in this dashboard.</p>
+  </div>
 </div>
 <div id="jobs"></div>
 <p class="note">Honest note: there is no limit inside this app. The only limits are the server it runs on: its disk space for uploads, its RAM, and CPU speed for transcription. On a small free server a long video can take a long time and files may be cleared when the server restarts. Download your audio and transcript when they are ready. Only upload content you own or have permission to use.</p>
@@ -356,17 +470,20 @@ go.onclick=async()=>{go.disabled=true;go.textContent='Uploading...';
  try{const r=await fetch('/api/jobs',{method:'POST',body:fd});const d=await r.json();
   if(!r.ok)alert(d.error||'Upload failed');}catch(e){alert('Upload failed: '+e)}
  go.textContent='Convert + Transcribe';chosen=[];input.value='';picked.textContent='';refresh()};
-const labels={'mp3-320':'MP3 320 kbps','mp3-192':'MP3 192 kbps','mp3-128':'MP3 128 kbps','mp3-64':'MP3 64 kbps','wav':'WAV','txt':'Transcript TXT','srt':'Transcript SRT'};
+const langNames={hi:'Hindi',en:'English',gu:'Gujarati',mr:'Marathi',pa:'Punjabi',bn:'Bengali',ta:'Tamil',te:'Telugu',kn:'Kannada',ml:'Malayalam',ur:'Urdu',or:'Odia',as:'Assamese',ne:'Nepali',si:'Sinhala',sa:'Sanskrit',es:'Spanish',fr:'French',de:'German',pt:'Portuguese',it:'Italian',ar:'Arabic',ru:'Russian',ja:'Japanese',ko:'Korean',zh:'Chinese',id:'Indonesian',tr:'Turkish',nl:'Dutch',pl:'Polish',vi:'Vietnamese',th:'Thai',fa:'Persian',ps:'Pashto'};
+const labels={'mp3-320':'MP3 320 kbps','mp3-192':'MP3 192 kbps','mp3-128':'MP3 128 kbps','mp3-64':'MP3 64 kbps','wav':'WAV','txt':'Transcript TXT','srt':'Transcript SRT','pdf':'Transcript PDF','docx':'Transcript DOCX (DOC)'};
 function esc(s){return (s||'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
 async function refresh(){try{const d=await (await fetch('/api/jobs')).json();
- jobsEl.innerHTML=d.jobs.map(j=>`<div class="job"><h3>${esc(j.filename)}</h3>
- <div class="meta">${(j.size/1048576).toFixed(1)} MB${j.duration?' · '+Math.round(j.duration/60)+' min':''} · ${j.model} · ${j.language}${j.detected_language?' · detected: '+j.detected_language:''}</div>
+ jobsEl.innerHTML=d.jobs.map(j=>{const o=j.outputs||{};const audioReady=!!(o.wav||o['mp3-320']||o['mp3-192']||o['mp3-128']||o['mp3-64']);const trReady=!!(o.txt||o.srt||o.pdf||o.docx);const isAudio=/\.(mp3|wav|m4a|aac|ogg|oga|opus|flac|wma|amr|aiff|aif|caf|mp2|ac3|dts|mka|weba)$/i.test(j.filename||'');return `<div class="job"><h3>${esc(j.filename)}</h3>
+ <div class="meta">${(j.size/1048576).toFixed(1)} MB${j.duration?' · '+Math.round(j.duration/60)+' min':''} · ${j.model} · ${j.language}${j.detected_language?' · detected language: '+(langNames[j.detected_language]||j.detected_language):''}</div>
+ <div class="flowsteps"><span class="fstep done">1. Uploaded</span><span class="farrow">&#8250;</span><span class="fstep ${audioReady?'done':(j.status==='error'?'':'active')}">2. Audio ready</span><span class="farrow">&#8250;</span><span class="fstep ${trReady?'done':(audioReady&&j.status!=='error'?'active':'')}">3. Transcript ready</span></div>
+ ${audioReady&&!trReady?`<div class="audionote">${isAudio?'Audio file mila. Seedha transcript ban raha hai: TXT, PDF, DOCX aur SRT. MP3 / WAV bhi abhi download kar sakte hain.':'Audio is ready. You can download MP3 / WAV now, the transcript (TXT, PDF, DOCX, SRT) is still being made below.'}</div>`:''}
  <div class="bar"><i style="width:${j.progress||0}%"></i></div>
  <div class="status">${esc(j.status)}${j.status!=='done'&&j.status!=='error'?' · '+(j.progress||0)+'%':''}</div>
  ${j.error?`<div class="err">${esc(j.error)}</div>`:''}
- <div class="dls">${Object.keys(labels).filter(k=>j.outputs&&j.outputs[k]).map(k=>`<a class="${k==='txt'||k==='srt'?'':'alt'}" href="/api/jobs/${j.id}/download/${k}">${labels[k]}</a>`).join('')}</div>
+ <div class="dls">${Object.keys(labels).filter(k=>j.outputs&&j.outputs[k]).map(k=>`<a class="${['txt','srt','pdf','docx'].includes(k)?'':'alt'}" href="/api/jobs/${j.id}/download/${k}">${labels[k]}</a>`).join('')}</div>
  ${j.preview?`<pre>${esc(j.preview)}</pre>`:''}
- <button class="del" onclick="delJob('${j.id}')">Delete</button></div>`).join('');
+ <button class="del" onclick="delJob('${j.id}')">Delete</button></div>`}).join('');
 }catch(e){}}
 async function delJob(id){await fetch('/api/jobs/'+id,{method:'DELETE'});refresh()}
 refresh();setInterval(refresh,2500);
