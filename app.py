@@ -399,7 +399,7 @@ def delete_job(job_id):
 
 PAGE = r"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><meta name="theme-color" content="#0c3f3a">
 <title>Video to Audio + Transcript - Free, Unlimited</title>
 <style>
 *{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#f6f8fc;color:#14213d}
@@ -458,6 +458,13 @@ pre{background:#f6f8fc;border-radius:10px;padding:12px;white-space:pre-wrap;font
 .tseg:last-child{border-bottom:0}
 .tts{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12.5px;font-weight:700;color:#0a6b5e;background:#e0efe7;border-radius:6px;padding:3px 7px;height:fit-content;text-align:center;white-space:nowrap}
 @media(max-width:560px){.tseg{grid-template-columns:76px 1fr;gap:9px}}
+
+/* Browser compat fallbacks */
+:focus{outline:3px solid #d9a441;outline-offset:2px}
+html,body{overflow-x:hidden}
+a,button,select,input{min-height:44px}
+img,video,iframe{max-width:100%}
+@supports not (aspect-ratio:16/9){img,video,iframe{height:auto}}
 </style></head><body>
 <header>Video<span>ToText</span></header>
 <main>
