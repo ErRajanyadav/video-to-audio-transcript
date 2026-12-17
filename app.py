@@ -112,7 +112,13 @@ def _find_font(names):
 
 
 def _ts(sec):
-    return srt_time(sec).replace(",", ".")[:8] if sec >= 3600 else srt_time(sec)[3:8]
+    """Timestamp as HH:MM:SS, e.g. 00:01:23 (podcast style)."""
+    return srt_time(sec).replace(",", ".")[:8]
+
+
+def _segment_dicts(segments):
+    return [{"start": round(float(s), 2), "end": round(float(e), 2),
+             "text": t} for s, e, t in segments]
 
 
 def make_transcript_pdf(path, filename, language, segments):
@@ -240,13 +246,16 @@ def process_job(job_id):
                 if text:
                     segments_all.append((offset + s.start, offset + s.end, text))
             done = i + 1
+            set_job(job_id, segments=_segment_dicts(segments_all),
+                    segments_total=len(segments_all))
             set_job(job_id, chunks_done=done,
                     progress=10 + int(88 * done / total_chunks),
                     status=f"transcribing chunk {done}/{total_chunks}")
 
         txt = outdir / f"{stem}-transcript.txt"
-        txt.write_text("\n".join(t for _, _, t in segments_all) + "\n",
-                       encoding="utf-8")
+        txt.write_text(
+            "\n".join(f"[{_ts(s)}] {t}" for s, _, t in segments_all) + "\n",
+            encoding="utf-8")
         srt = outdir / f"{stem}-transcript.srt"
         with srt.open("w", encoding="utf-8") as f:
             for n, (a, b, t) in enumerate(segments_all, 1):
@@ -265,7 +274,10 @@ def process_job(job_id):
         shutil.rmtree(chunk_dir, ignore_errors=True)
         set_job(job_id, status="done", progress=100, outputs=outputs,
                 detected_language=detected,
-                preview="\n".join(t for _, _, t in segments_all)[:2000],
+                segments=_segment_dicts(segments_all),
+                segments_total=len(segments_all),
+                preview="\n".join(
+                    f"[{_ts(s)}] {t}" for s, _, t in segments_all)[:20000],
                 finished_at=time.time())
     except Exception as e:
         set_job(job_id, status="error", error=str(e)[:500])
@@ -332,10 +344,15 @@ def create_jobs():
 
 
 def public_job(job):
-    return {k: job.get(k) for k in
-            ("id", "filename", "size", "model", "language", "status",
-             "progress", "outputs", "duration", "chunks_total",
-             "chunks_done", "detected_language", "preview", "error")}
+    out = {k: job.get(k) for k in
+           ("id", "filename", "size", "model", "language", "status",
+            "progress", "outputs", "duration", "chunks_total",
+            "chunks_done", "detected_language", "preview", "error")}
+    segments = job.get("segments") or []
+    out["segments"] = segments[:500]
+    out["segments_total"] = job.get("segments_total", len(segments))
+    out["segments_truncated"] = len(segments) > 500
+    return out
 
 
 @app.route("/api/jobs")
@@ -429,11 +446,23 @@ pre{background:#f6f8fc;border-radius:10px;padding:12px;white-space:pre-wrap;font
 .fstep.done{background:#0c3f3a;color:#fff;border-color:#0c3f3a}
 .farrow{color:#9db8ae;font-weight:800}
 .audionote{margin-top:10px;background:#e7f3ec;border:1px solid #bcdcc8;color:#14532d;border-radius:10px;padding:10px 13px;font-size:13.5px;font-weight:600}
+
+.transcript-box{margin-top:14px;border:1px solid #dde9e3;border-radius:12px;background:#f7faf8;overflow:hidden}
+.thead{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;padding:11px 14px;background:#e9f3ee;border-bottom:1px solid #dde9e3}
+.thead b{color:#0c3f3a;font-size:14.5px}
+.thead span{color:#46645e;font-size:12.5px}
+.copybtn{width:auto;margin:0;padding:9px 15px;font-size:13.5px;border-radius:9px;background:#0c3f3a;color:#fff;font-weight:800;cursor:pointer;border:0;box-shadow:none}
+.copybtn:hover{background:#0e554d}
+.tbody{max-height:320px;overflow:auto;padding:8px 14px}
+.tseg{display:grid;grid-template-columns:86px 1fr;gap:12px;padding:8px 0;border-bottom:1px solid #e4ede8;font-size:14.5px;line-height:1.6}
+.tseg:last-child{border-bottom:0}
+.tts{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12.5px;font-weight:700;color:#0a6b5e;background:#e0efe7;border-radius:6px;padding:3px 7px;height:fit-content;text-align:center;white-space:nowrap}
+@media(max-width:560px){.tseg{grid-template-columns:76px 1fr;gap:9px}}
 </style></head><body>
 <header>Video<span>ToText</span></header>
 <main>
 <h1>Video to Audio + Transcript</h1>
-<p class="sub">Upload any video or audio file, in any format. Get MP3 / WAV audio and a transcript in TXT, PDF, DOCX (DOC) and SRT. Free and unlimited, no ads, no sign-up.</p>
+<p class="sub">Upload any video or audio file, in any format, podcast video or podcast audio bhi chalega. Get MP3 / WAV audio and a transcript with timestamps in TXT, PDF, DOCX (DOC) and SRT. Free and unlimited, no ads, no sign-up.</p>
 <div class="card">
   <div id="drop"><b>Tap to browse video or audio files</b><div class="hint">or drag and drop here. Every common video and audio format is welcome. Multiple files join one queue in this dashboard. Long videos are transcribed in chunks.</div></div>
   <input type="file" id="files" multiple accept="video/*,audio/*,.mp4,.mov,.mkv,.avi,.webm,.flv,.wmv,.3gp,.3g2,.ts,.m2ts,.mts,.mpg,.mpeg,.m4v,.ogv,.rm,.rmvb,.asf,.vob,.f4v,.mp3,.wav,.m4a,.aac,.ogg,.oga,.opus,.flac,.wma,.amr,.aiff,.aif,.caf,.mp2,.ac3,.dts,.mka,.weba" hidden>
@@ -445,11 +474,11 @@ pre{background:#f6f8fc;border-radius:10px;padding:12px;white-space:pre-wrap;font
       <select id="model"><option value="tiny">Fast (tiny)</option><option value="base">Better (base, slower)</option></select></label>
   </div>
   <button id="go" disabled>Convert + Transcribe</button>
-  <div class="trust"><span>Free</span><span>Unlimited files</span><span>No ads</span><span>34 languages, auto detect</span><span>TXT + PDF + DOCX + SRT</span></div>
+  <div class="trust"><span>Free</span><span>Unlimited files</span><span>No ads</span><span>34 languages, auto detect</span><span>TXT + PDF + DOCX + SRT</span><span>Podcast transcript with timestamps</span></div>
   <div class="formats">
     <div class="fmt-group"><b>Video formats</b><span>MP4, MOV, MKV, AVI, WEBM, FLV, WMV, 3GP, 3G2, TS, M2TS, MTS, MPG, MPEG, M4V, OGV, RM, RMVB, ASF, VOB, F4V</span></div>
     <div class="fmt-group"><b>Audio formats</b><span>MP3, WAV, M4A, AAC, OGG, OGA, OPUS, FLAC, WMA, AMR, AIFF, AIF, CAF, MP2, AC3, DTS, MKA, WEBA</span></div>
-    <p class="fmt-note">Any other video or audio format also works if the file has sound. Audio file upload karne par seedha transcript banega: TXT, PDF, DOCX aur SRT. Language Auto detect par rakhein ya apni language chunein. Accuracy audio ki clarity aur language par depend karti hai: tiny model kuch languages me kamzor hai, base model better hai lekin slow hai. Add many files together, they wait in one queue in this dashboard.</p>
+    <p class="fmt-note">Any other video or audio format also works if the file has sound. Audio file upload karne par seedha transcript banega: TXT, PDF, DOCX aur SRT. Language Auto detect par rakhein ya apni language chunein. Accuracy audio ki clarity aur language par depend karti hai: tiny model kuch languages me kamzor hai, base model better hai lekin slow hai. Add many files together, they wait in one queue in this dashboard. Podcast upload karne par dashboard me har hisse ka timestamp [00:01:23] ke saath transcript dikhega aur Copy Transcript button se copy hoga. Speaker ke naam auto-detect nahi hote, isliye naam nahi dikhte.</p>
   </div>
 </div>
 <div id="jobs"></div>
@@ -473,8 +502,20 @@ go.onclick=async()=>{go.disabled=true;go.textContent='Uploading...';
 const langNames={hi:'Hindi',en:'English',gu:'Gujarati',mr:'Marathi',pa:'Punjabi',bn:'Bengali',ta:'Tamil',te:'Telugu',kn:'Kannada',ml:'Malayalam',ur:'Urdu',or:'Odia',as:'Assamese',ne:'Nepali',si:'Sinhala',sa:'Sanskrit',es:'Spanish',fr:'French',de:'German',pt:'Portuguese',it:'Italian',ar:'Arabic',ru:'Russian',ja:'Japanese',ko:'Korean',zh:'Chinese',id:'Indonesian',tr:'Turkish',nl:'Dutch',pl:'Polish',vi:'Vietnamese',th:'Thai',fa:'Persian',ps:'Pashto'};
 const labels={'mp3-320':'MP3 320 kbps','mp3-192':'MP3 192 kbps','mp3-128':'MP3 128 kbps','mp3-64':'MP3 64 kbps','wav':'WAV','txt':'Transcript TXT','srt':'Transcript SRT','pdf':'Transcript PDF','docx':'Transcript DOCX (DOC)'};
 function esc(s){return (s||'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
+
+let lastJobs={};
+function fmtTs(s){s=Math.max(0,Math.floor(s||0));const h=String(Math.floor(s/3600)).padStart(2,'0'),m=String(Math.floor(s%3600/60)).padStart(2,'0'),x=String(s%60).padStart(2,'0');return '['+h+':'+m+':'+x+']'}
+function transcriptBox(j){const segs=j.segments||[];if(!segs.length)return j.preview?'<pre>'+esc(j.preview)+'</pre>':'';
+ const rows=segs.map(sg=>'<div class="tseg"><span class="tts">'+fmtTs(sg.start)+'</span><span>'+esc(sg.text)+'</span></div>').join('');
+ const more=j.segments_truncated?'<div class="thead"><span>Preview me pehle 500 hisse dikh rahe hain. Pura transcript TXT / PDF / DOCX download me hai.</span></div>':'';
+ return '<div class="transcript-box"><div class="thead"><b>Transcript with timestamps</b><span>Podcast / video / audio, har hisse ka time</span><button class="copybtn" onclick="copyTranscript(\''+j.id+'\',this)">Copy Transcript</button></div><div class="tbody">'+rows+'</div>'+more+'</div>'}
+async function copyTranscript(id,btn){const j=lastJobs[id]||{};const segs=j.segments||[];
+ let text=segs.length?segs.map(sg=>fmtTs(sg.start)+' '+sg.text).join('\n'):(j.preview||'');
+ if(j.segments_truncated&&j.outputs&&j.outputs.txt){try{text=await (await fetch('/api/jobs/'+id+'/download/txt')).text()}catch(e){}}
+ try{await navigator.clipboard.writeText(text)}catch(e){const ta=document.createElement('textarea');ta.value=text;document.body.appendChild(ta);ta.select();document.execCommand('copy');ta.remove()}
+ if(btn){const old=btn.textContent;btn.textContent='Copied';setTimeout(()=>btn.textContent=old,1800)}}
 async function refresh(){try{const d=await (await fetch('/api/jobs')).json();
- jobsEl.innerHTML=d.jobs.map(j=>{const o=j.outputs||{};const audioReady=!!(o.wav||o['mp3-320']||o['mp3-192']||o['mp3-128']||o['mp3-64']);const trReady=!!(o.txt||o.srt||o.pdf||o.docx);const isAudio=/\.(mp3|wav|m4a|aac|ogg|oga|opus|flac|wma|amr|aiff|aif|caf|mp2|ac3|dts|mka|weba)$/i.test(j.filename||'');return `<div class="job"><h3>${esc(j.filename)}</h3>
+ lastJobs={};d.jobs.forEach(j=>lastJobs[j.id]=j);jobsEl.innerHTML=d.jobs.map(j=>{const o=j.outputs||{};const audioReady=!!(o.wav||o['mp3-320']||o['mp3-192']||o['mp3-128']||o['mp3-64']);const trReady=!!(o.txt||o.srt||o.pdf||o.docx);const isAudio=/\.(mp3|wav|m4a|aac|ogg|oga|opus|flac|wma|amr|aiff|aif|caf|mp2|ac3|dts|mka|weba)$/i.test(j.filename||'');return `<div class="job"><h3>${esc(j.filename)}</h3>
  <div class="meta">${(j.size/1048576).toFixed(1)} MB${j.duration?' · '+Math.round(j.duration/60)+' min':''} · ${j.model} · ${j.language}${j.detected_language?' · detected language: '+(langNames[j.detected_language]||j.detected_language):''}</div>
  <div class="flowsteps"><span class="fstep done">1. Uploaded</span><span class="farrow">&#8250;</span><span class="fstep ${audioReady?'done':(j.status==='error'?'':'active')}">2. Audio ready</span><span class="farrow">&#8250;</span><span class="fstep ${trReady?'done':(audioReady&&j.status!=='error'?'active':'')}">3. Transcript ready</span></div>
  ${audioReady&&!trReady?`<div class="audionote">${isAudio?'Audio file mila. Seedha transcript ban raha hai: TXT, PDF, DOCX aur SRT. MP3 / WAV bhi abhi download kar sakte hain.':'Audio is ready. You can download MP3 / WAV now, the transcript (TXT, PDF, DOCX, SRT) is still being made below.'}</div>`:''}
@@ -482,7 +523,7 @@ async function refresh(){try{const d=await (await fetch('/api/jobs')).json();
  <div class="status">${esc(j.status)}${j.status!=='done'&&j.status!=='error'?' · '+(j.progress||0)+'%':''}</div>
  ${j.error?`<div class="err">${esc(j.error)}</div>`:''}
  <div class="dls">${Object.keys(labels).filter(k=>j.outputs&&j.outputs[k]).map(k=>`<a class="${['txt','srt','pdf','docx'].includes(k)?'':'alt'}" href="/api/jobs/${j.id}/download/${k}">${labels[k]}</a>`).join('')}</div>
- ${j.preview?`<pre>${esc(j.preview)}</pre>`:''}
+ ${transcriptBox(j)}
  <button class="del" onclick="delJob('${j.id}')">Delete</button></div>`}).join('');
 }catch(e){}}
 async function delJob(id){await fetch('/api/jobs/'+id,{method:'DELETE'});refresh()}

@@ -3,7 +3,7 @@
 Upload any video or audio file (MP4, MOV, MKV, AVI, WEBM, FLV, WMV, 3GP, TS and more; MP3, WAV, M4A, AAC, OGG, OPUS, FLAC, WMA, AMR and more) and get:
 
 - **Audio**: MP3 in 320 / 192 / 128 / 64 kbps, plus full-quality WAV
-- **Transcript**: TXT, PDF, DOCX (DOC, opens in Word / Google Docs) and SRT, all with timestamps. Audio files go straight to transcript in the same dashboard: upload, audio ready (MP3/WAV downloadable), then transcript ready.
+- **Transcript**: TXT, PDF, DOCX (DOC, opens in Word / Google Docs) and SRT, all with timestamps. Podcast video or podcast audio works too: the dashboard shows the transcript with a timestamp on every segment, like [00:01:23], with a Copy Transcript button. Speaker names are not detected, so none are shown. Audio files go straight to transcript in the same dashboard: upload, audio ready (MP3/WAV downloadable), then transcript ready.
 - **Languages**: Auto detect, Hindi, English (Whisper supports many more)
 - **Free and unlimited**: no ads, no sign-up, no paywall, no in-app file
   count or size limit. Multiple files join a queue and are processed one
